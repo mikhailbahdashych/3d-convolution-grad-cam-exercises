@@ -211,8 +211,8 @@ class VideoGradCAM:
 
         Args:
             probabilities: Array of shape (num_classes,) with probabilities
-            true_label: Ground truth class (1-indexed)
-            predicted_label: Predicted class (1-indexed)
+            true_label: Ground truth class (1-16, matching model output indices)
+            predicted_label: Predicted class (1-16, from model argmax)
             height: Height of the output image
             width: Width of the output image
 
@@ -226,14 +226,14 @@ class VideoGradCAM:
         fig.patch.set_facecolor('#1a1a2e')
         ax.set_facecolor('#1a1a2e')
 
-        # Class labels (1-indexed for display)
-        class_labels = [f"Class {i+1}" for i in range(num_classes)]
+        # Class labels - index matches label directly (index 0 unused, indices 1-16 = classes 1-16)
+        class_labels = [f"Class {i}" for i in range(num_classes)]
         y_pos = np.arange(num_classes)
 
         # Create colors: green for true label, red for wrong prediction, blue for others
         colors = []
         for i in range(num_classes):
-            class_id = i + 1  # 1-indexed
+            class_id = i  # Index matches label directly
             if class_id == true_label and class_id == predicted_label:
                 colors.append('#00ff88')  # Green - correct prediction
             elif class_id == true_label:
@@ -376,8 +376,8 @@ class VideoGradCAM:
             # Get probabilities and label for this frame
             probs = probabilities_per_frame[i] if i < len(probabilities_per_frame) else probabilities_per_frame[-1]
             true_label = true_labels_per_frame[i] if i < len(true_labels_per_frame) else true_labels_per_frame[-1]
-            # Add +1 to convert from 0-indexed (0-16) to 1-indexed (1-17) to match true_label
-            predicted_label = int(np.argmax(probs)) + 1
+            # Model output index matches label directly (labels are 1-16, stored at indices 1-16)
+            predicted_label = int(np.argmax(probs))
 
             # Create chart for this frame
             chart = self.create_probability_chart(
