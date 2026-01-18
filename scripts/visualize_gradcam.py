@@ -105,6 +105,15 @@ def process_long_sample(
     if logger:
         logger.info(f"Processing frames {start_frame} to {end_frame} ({actual_frames} frames)")
 
+        # DEBUG: Show label distribution in this range
+        range_labels = labels[start_frame:end_frame]
+        unique_labels, counts = np.unique(range_labels, return_counts=True)
+        logger.info(f"[DEBUG] Label distribution in range: {dict(zip(unique_labels, counts))}")
+        logger.info(f"[DEBUG] Skeleton attention enabled: {use_skeleton_attention}")
+        logger.info(f"[DEBUG] Skeleton data loaded: {skeleton_data is not None}")
+        if skeleton_data:
+            logger.info(f"[DEBUG] Skeleton data frames: {len(skeleton_data)}")
+
     # Prepare outputs
     all_original_frames = []
     all_overlay_frames = []
@@ -198,6 +207,20 @@ def process_long_sample(
 
     if logger:
         logger.info(f"Generated {len(all_original_frames)} frames")
+
+        # DEBUG: Show prediction distribution
+        predictions = [np.argmax(p) for p in all_probabilities]
+        unique_preds, pred_counts = np.unique(predictions, return_counts=True)
+        logger.info(f"[DEBUG] Prediction distribution: {dict(zip(unique_preds, pred_counts))}")
+        logger.info(f"[DEBUG] True label distribution: {dict(zip(*np.unique(all_true_labels, return_counts=True)))}")
+
+        # DEBUG: Sample probabilities at different points
+        if len(all_probabilities) > 0:
+            logger.info(f"[DEBUG] Sample probs at frame 0: top-3 classes = {np.argsort(all_probabilities[0])[-3:][::-1]}, probs = {np.sort(all_probabilities[0])[-3:][::-1]}")
+        if len(all_probabilities) > 100:
+            logger.info(f"[DEBUG] Sample probs at frame 100: top-3 classes = {np.argsort(all_probabilities[100])[-3:][::-1]}, probs = {np.sort(all_probabilities[100])[-3:][::-1]}")
+        if len(all_probabilities) > 500:
+            logger.info(f"[DEBUG] Sample probs at frame 500: top-3 classes = {np.argsort(all_probabilities[500])[-3:][::-1]}, probs = {np.sort(all_probabilities[500])[-3:][::-1]}")
 
     # Save original video
     gradcam.save_frames_as_video(
