@@ -435,7 +435,8 @@ def main():
         with torch.no_grad():
             outputs = model(clips)
             probabilities = F.softmax(outputs, dim=1).cpu().numpy()[0]  # (num_classes,)
-            predicted = outputs.argmax(dim=1).item()
+            # Add +1 to convert from 0-indexed (0-16) to 1-indexed (1-17) to match dataset labels
+            predicted = outputs.argmax(dim=1).item() + 1
 
         true_label = labels.item()
         is_correct = predicted == true_label
