@@ -376,7 +376,8 @@ class VideoGradCAM:
             # Get probabilities and label for this frame
             probs = probabilities_per_frame[i] if i < len(probabilities_per_frame) else probabilities_per_frame[-1]
             true_label = true_labels_per_frame[i] if i < len(true_labels_per_frame) else true_labels_per_frame[-1]
-            predicted_label = int(np.argmax(probs))
+            # Add +1 to convert from 0-indexed (0-16) to 1-indexed (1-17) to match true_label
+            predicted_label = int(np.argmax(probs)) + 1
 
             # Create chart for this frame
             chart = self.create_probability_chart(
