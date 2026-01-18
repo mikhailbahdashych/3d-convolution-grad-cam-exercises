@@ -20,7 +20,7 @@ from src.training.losses import build_loss_fn
 from src.training.trainer import Trainer
 
 
-def create_data_loaders(config, downsample_class1=False, use_masks=False, mask_alpha=1.0):
+def create_data_loaders(config, downsample_class1=False, use_masks=False, mask_alpha=1.0, use_skeleton_attention=False, skeleton_sigma=10.0):
     """Create training and validation data loaders."""
     logger = setup_logger("data")
 
@@ -42,6 +42,8 @@ def create_data_loaders(config, downsample_class1=False, use_masks=False, mask_a
         downsample_class1=downsample_class1,
         use_masks=use_masks,
         mask_alpha=mask_alpha,
+        use_skeleton_attention=use_skeleton_attention,
+        skeleton_sigma=skeleton_sigma,
     )
 
     val_dataset = ExerciseVideoDataset(
@@ -55,6 +57,8 @@ def create_data_loaders(config, downsample_class1=False, use_masks=False, mask_a
         cache_videos=True,  # Cache videos in RAM for much faster loading
         use_masks=use_masks,
         mask_alpha=mask_alpha,
+        use_skeleton_attention=use_skeleton_attention,
+        skeleton_sigma=skeleton_sigma,
     )
 
     logger.info(f"Train dataset: {len(train_dataset)} clips")
@@ -185,6 +189,8 @@ def main():
     parser.add_argument("--downsample-class1", action="store_true", help="Downsample Class 1 to match other classes")
     parser.add_argument("--use-masks", action="store_true", help="Apply segmentation masks to remove background")
     parser.add_argument("--mask-alpha", type=float, default=1.0, help="Mask strength: 1.0=full mask, 0.7=30%% background visible")
+    parser.add_argument("--use-skeleton-attention", action="store_true", help="Apply skeleton-guided attention to focus on body parts")
+    parser.add_argument("--skeleton-sigma", type=float, default=10.0, help="Gaussian sigma for skeleton attention (larger = wider attention)")
     args = parser.parse_args()
 
     # Load configuration
@@ -223,8 +229,15 @@ def main():
         logger.info("Class 1 downsampling ENABLED - balancing class distribution")
     if args.use_masks:
         logger.info(f"Segmentation masks ENABLED - mask_alpha={args.mask_alpha} ({(1-args.mask_alpha)*100:.0f}% background visible)")
+    if args.use_skeleton_attention:
+        logger.info(f"Skeleton attention ENABLED - sigma={args.skeleton_sigma} (focus on wrists/elbows/shoulders)")
     train_loader, val_loader, class_weights = create_data_loaders(
-        config, downsample_class1=args.downsample_class1, use_masks=args.use_masks, mask_alpha=args.mask_alpha
+        config,
+        downsample_class1=args.downsample_class1,
+        use_masks=args.use_masks,
+        mask_alpha=args.mask_alpha,
+        use_skeleton_attention=args.use_skeleton_attention,
+        skeleton_sigma=args.skeleton_sigma,
     )
 
     # Create model

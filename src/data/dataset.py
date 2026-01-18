@@ -10,7 +10,10 @@ from typing import Optional, Tuple, List, Dict
 from collections import Counter
 import random
 
-from .utils import load_video, extract_clip, load_labels, get_subject_id, load_masks
+from .utils import (
+    load_video, extract_clip, load_labels, get_subject_id, load_masks,
+    load_skeleton_data, create_skeleton_attention_mask_for_clip
+)
 
 
 class ExerciseVideoDataset(Dataset):
@@ -33,6 +36,8 @@ class ExerciseVideoDataset(Dataset):
         downsample_class1: bool = False,
         use_masks: bool = False,
         mask_alpha: float = 1.0,
+        use_skeleton_attention: bool = False,
+        skeleton_sigma: float = 10.0,
     ):
         """
         Initialize dataset.
@@ -49,6 +54,8 @@ class ExerciseVideoDataset(Dataset):
             downsample_class1: If True, downsample Class 1 to match other classes
             use_masks: If True, apply segmentation masks to remove background
             mask_alpha: Mask strength (1.0=full mask/black background, 0.7=30% background visible)
+            use_skeleton_attention: If True, apply skeleton-guided attention masks
+            skeleton_sigma: Gaussian sigma for skeleton attention blobs (larger = wider attention)
         """
         self.data_root = Path(data_root)
         self.split = split
@@ -61,11 +68,14 @@ class ExerciseVideoDataset(Dataset):
         self.downsample_class1 = downsample_class1
         self.use_masks = use_masks
         self.mask_alpha = mask_alpha
+        self.use_skeleton_attention = use_skeleton_attention
+        self.skeleton_sigma = skeleton_sigma
 
         # Paths
         self.video_dir = self.data_root / "dataset" / "anon"
         self.label_dir = self.data_root / "label"
         self.mask_dir = self.data_root / "dataset" / "mask"
+        self.skeleton_dir = self.data_root / "dataset" / "skeleton" / "yolo_pose_csv"
         self.split_file = self.data_root / "split.csv"
 
         # Load split info
@@ -81,6 +91,11 @@ class ExerciseVideoDataset(Dataset):
         self.video_cache = {} if cache_videos else None
         if cache_videos:
             self._cache_all_videos()
+
+        # Cache for skeleton data
+        self.skeleton_cache = {}
+        if use_skeleton_attention:
+            self._cache_skeleton_data()
 
         print(f"Loaded {len(self.clips)} clips for {split} split")
         print(f"Label distribution: {dict(self.label_counts)}")
@@ -199,6 +214,22 @@ class ExerciseVideoDataset(Dataset):
 
         print(f"Cached {len(self.video_cache)} videos")
 
+    def _cache_skeleton_data(self):
+        """Cache skeleton data for all subjects."""
+        print("Loading skeleton data for attention masks...")
+        unique_subjects = set(clip["subject_id"] for clip in self.clips)
+
+        loaded = 0
+        for subject_id in unique_subjects:
+            skeleton_path = self.skeleton_dir / f"{subject_id}.csv"
+            if skeleton_path.exists():
+                self.skeleton_cache[subject_id] = load_skeleton_data(str(skeleton_path))
+                loaded += 1
+            else:
+                print(f"Warning: No skeleton data for {subject_id}")
+
+        print(f"Loaded skeleton data for {loaded}/{len(unique_subjects)} subjects")
+
     def __len__(self) -> int:
         """Return number of clips in dataset."""
         return len(self.clips)
@@ -265,6 +296,25 @@ class ExerciseVideoDataset(Dataset):
                 # When mask=0 (background): pixel * (1 - alpha) = dimmed
                 soft_mask = self.mask_alpha * masks[:, :, :, np.newaxis] + (1 - self.mask_alpha)
                 clip = clip * soft_mask
+
+        # Apply skeleton-guided attention if enabled
+        if self.use_skeleton_attention:
+            subject_id = clip_info["subject_id"]
+            if subject_id in self.skeleton_cache:
+                skeleton_data = self.skeleton_cache[subject_id]
+                start_idx = clip_info["start_idx"]
+
+                # Create attention mask from skeleton keypoints
+                attention_mask = create_skeleton_attention_mask_for_clip(
+                    skeleton_data=skeleton_data,
+                    start_idx=start_idx,
+                    clip_length=self.clip_length,
+                    spatial_size=self.spatial_size,
+                    sigma=self.skeleton_sigma,
+                )
+
+                # Apply attention mask: clip is (T, H, W, C), attention is (T, H, W)
+                clip = clip * attention_mask[:, :, :, np.newaxis]
 
         # Convert to tensor: (T, H, W, C) -> (C, T, H, W)
         clip = torch.from_numpy(clip).permute(3, 0, 1, 2).float()
