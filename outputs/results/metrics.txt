@@ -1,0 +1,8 @@
+EVALUATION RESULTS
+============================================================
+Overall Accuracy:      73.11%
+Mean Class Accuracy:   64.68%
+Top-3 Accuracy:        92.56%
+Mean Precision:        73.53%
+Mean Recall:           60.87%
+Mean F1-Score:         62.36%

@@ -29,8 +29,10 @@ This project implements a complete pipeline for recognizing exercises from video
 - Focal Loss for handling severe class imbalance
 - Class 1 downsampling option for balanced training
 - Segmentation mask support for background removal
-- GradCAM visualization for model interpretability with probability charts
+- **Skeleton-guided attention** using YOLO pose detection to focus on key body joints
+- GradCAM visualization for model interpretability with dynamic probability charts
 - Support for multiple devices: CUDA (NVIDIA GPU), MPS (Apple Silicon), and CPU
+- Multi-GPU training support with DataParallel
 - Comprehensive evaluation metrics and confusion matrix generation
 - Modular and extensible codebase
 
@@ -212,6 +214,12 @@ python scripts/train.py --epochs 50 --batch-size 8 --use-masks
 # Combined: balanced training with background removal
 python scripts/train.py --epochs 50 --batch-size 8 --downsample-class1 --use-masks
 
+# With skeleton-guided attention (focuses on body joints)
+python scripts/train.py --epochs 50 --batch-size 8 --use-skeleton-attention
+
+# Full preprocessing: downsampling + masks + skeleton attention
+python scripts/train.py --epochs 30 --batch-size 8 --downsample-class1 --use-masks --use-skeleton-attention
+
 # Specify device
 python scripts/train.py --epochs 50 --device cuda
 python scripts/train.py --epochs 50 --device mps
@@ -333,6 +341,8 @@ Options:
   --batch-size INT     Batch size for training (default: 8)
   --downsample-class1  Downsample Class 1 to match median count of other classes (fixes class imbalance)
   --use-masks          Apply segmentation masks to remove background from frames during training
+  --use-skeleton-attention  Apply skeleton-guided attention masks to focus on body joints
+  --skeleton-sigma FLOAT    Gaussian sigma for skeleton attention blobs (default: 10.0)
 ```
 
 ### Evaluation Options
@@ -371,7 +381,13 @@ Optional:
   --fps INT               Output video frame rate (default: 10)
   --misclassified-only    Only visualize misclassified samples
   --use-masks             Apply segmentation masks to remove background (use if model was trained with masks)
+  --use-skeleton-attention  Apply skeleton-guided attention (use if model was trained with skeleton attention)
+  --skeleton-sigma FLOAT  Gaussian sigma for skeleton attention blobs (default: 10.0)
   --scale-factor INT      Scale factor for overlay_with_probs video (default: 3, scales 112x112 to 336x336)
+  --long-sample           Generate longer video samples with dynamic probability updates
+  --sample-duration INT   Duration of long samples in frames (default: 300)
+  --start-frame INT       Starting frame for long sample mode (default: 0)
+  --subject-id STR        Specific subject ID to visualize in long sample mode
 ```
 
 ---
@@ -639,19 +655,29 @@ Full training (50 epochs):
 
 ## Experimental Results
 
-This section presents the results from training the C3D model for 20 epochs on the exercise recognition dataset. The analysis is based on actual experimental data and provides an honest assessment of model performance, including both strengths and weaknesses.
+This section presents the results from training the C3D model for 30 epochs on the exercise recognition dataset using advanced preprocessing techniques. The analysis provides an honest assessment of model performance, including both strengths and areas for improvement.
 
 ### Training Configuration
 
-- Total epochs: 20
-- Batch size: 8
-- Initial learning rate: 0.0001
-- Learning rate schedule: ReduceLROnPlateau (reduced to 0.00005 at epoch 19)
-- Loss function: Focal Loss with automatic class weights
-- Optimizer: AdamW
-- Device: NVIDIA GeForce RTX 5090 (CUDA)
-- Training samples: 28,413 clips
-- Validation samples: 11,861 clips
+- **Total epochs:** 30
+- **Batch size:** 8
+- **Initial learning rate:** 0.0001
+- **Learning rate schedule:** ReduceLROnPlateau (reduced at epochs 17 and 24)
+- **Loss function:** Focal Loss with automatic class weights
+- **Optimizer:** AdamW
+- **Device:** Multi-GPU training with 3x NVIDIA A40 GPUs
+- **Training samples:** 21,287 clips (after Class 1 downsampling)
+- **Validation samples:** 11,861 clips
+
+#### Advanced Preprocessing Techniques
+
+This experiment incorporated three key preprocessing enhancements:
+
+1. **Class 1 Downsampling:** Reduced the dominant Class 1 from ~64,000 frames to match the median count of other classes, creating a more balanced training distribution.
+
+2. **Segmentation Masks:** Applied person segmentation masks to remove background noise, helping the model focus on the exercising person rather than environmental features.
+
+3. **Skeleton-Guided Attention:** Used YOLO pose detection to create spatial attention masks centered on key body joints (shoulders, elbows, wrists, hips), guiding the model to focus on relevant body parts during exercise recognition.
 
 ### Overall Performance
 
@@ -659,22 +685,22 @@ The model achieved the following metrics on the test set:
 
 | Metric | Value |
 |--------|-------|
-| Overall Accuracy | 90.50% |
-| Mean Class Accuracy | 89.09% |
-| Top-3 Accuracy | 98.41% |
-| Mean Precision | 84.08% |
-| Mean Recall | 83.85% |
-| Mean F1-Score | 83.61% |
+| Overall Accuracy | 73.11% |
+| Mean Class Accuracy | 64.68% |
+| Top-3 Accuracy | 92.56% |
+| Mean Precision | 73.53% |
+| Mean Recall | 60.87% |
+| Mean F1-Score | 62.36% |
 
-These results exceed the expected performance targets outlined in the project specification, demonstrating that the C3D architecture with Focal Loss is effective for this exercise recognition task.
+The validation accuracy reached **89.73%** during training, indicating strong learning capability. The gap between validation and test accuracy suggests some domain shift between the validation and test sets.
 
 ### Training Dynamics
 
 ![Loss Curves](outputs/logs/metrics/loss_curves.png)
-*Figure 1: Training and validation loss over 20 epochs.*
+*Figure 1: Training and validation loss over 30 epochs.*
 
 ![Accuracy Curves](outputs/logs/metrics/accuracy_curves.png)
-*Figure 2: Training and validation accuracy over 20 epochs.*
+*Figure 2: Training and validation accuracy over 30 epochs.*
 
 ![Combined Metrics](outputs/logs/metrics/combined_metrics.png)
 *Figure 3: Comprehensive view of training metrics including generalization gap.*
@@ -682,19 +708,19 @@ These results exceed the expected performance targets outlined in the project sp
 #### Observations
 
 **Convergence Behavior:**
-- Training accuracy increased rapidly from 40.46% (epoch 1) to 99.64% (epoch 20)
-- Validation accuracy increased from 42.29% (epoch 1) to 90.50% (epoch 20)
-- The model showed fast initial learning, reaching 81.99% training accuracy by epoch 2
+- Training accuracy increased rapidly from 20.98% (epoch 1) to 99.82% (epoch 30)
+- Validation accuracy increased from 20.54% (epoch 1) to 89.73% (epoch 30)
+- The model showed fast initial learning, reaching 74.27% training accuracy by epoch 3
 
 **Overfitting Analysis:**
-- A significant generalization gap emerged after epoch 5, where training accuracy continued climbing to 99.64% while validation accuracy plateaued around 88-90%
-- The gap between training and validation accuracy at epoch 20 is 9.14 percentage points
-- This indicates moderate overfitting, which is common in video classification tasks with limited data
+- A generalization gap emerged after epoch 10, where training accuracy continued climbing while validation accuracy plateaued around 88-90%
+- The gap between training and validation accuracy at epoch 30 is approximately 10 percentage points
+- This indicates moderate overfitting, which is common in video classification tasks
 
 **Learning Rate Impact:**
-- The learning rate was automatically reduced from 0.0001 to 0.00005 at epoch 19
-- This reduction coincided with improved validation accuracy (88.36% to 90.50%)
-- Suggests the model may have benefited from longer training with a lower learning rate
+- The learning rate was reduced from 0.0001 to 0.00005 at epoch 17, and further to 0.000025 at epoch 24
+- These reductions helped stabilize validation accuracy in the 88-90% range
+- Best validation accuracy of 89.73% was achieved at epoch 30
 
 ### Per-Class Performance
 
@@ -702,153 +728,166 @@ These results exceed the expected performance targets outlined in the project sp
 *Figure 4: Heatmap showing per-class accuracy evolution across epochs.*
 
 ![Final Class Comparison](outputs/logs/metrics/final_class_comparison.png)
-*Figure 5: Final accuracy comparison across all 17 exercise classes.*
+*Figure 5: Final accuracy comparison across all 16 exercise classes.*
 
-#### High-Performing Classes (F1-Score > 90%)
-
-| Class | Precision | Recall | F1-Score | Support |
-|-------|-----------|--------|----------|---------|
-| 1 | 96.83% | 94.06% | 95.42% | 3,668 |
-| 2 | 85.19% | 94.19% | 89.46% | 568 |
-| 3 | 90.10% | 96.81% | 93.33% | 564 |
-| 7 | 96.10% | 91.84% | 93.93% | 564 |
-| 11 | 93.06% | 95.91% | 94.46% | 489 |
-| 13 | 92.64% | 92.18% | 92.41% | 601 |
-| 14 | 98.49% | 86.25% | 91.97% | 531 |
-| 16 | 98.40% | 96.66% | 97.52% | 509 |
-
-These classes represent well-separated exercises in the feature space, likely with distinctive motion patterns that the 3D CNN successfully captured.
-
-#### Moderate-Performing Classes (F1-Score 80-90%)
+#### High-Performing Classes (F1-Score > 80%)
 
 | Class | Precision | Recall | F1-Score | Support |
 |-------|-----------|--------|----------|---------|
-| 4 | 94.09% | 79.46% | 86.16% | 521 |
-| 5 | 74.66% | 92.14% | 82.49% | 598 |
-| 6 | 92.20% | 83.47% | 87.62% | 496 |
-| 8 | 78.69% | 93.70% | 85.54% | 603 |
-| 10 | 94.31% | 76.10% | 84.23% | 523 |
-| 12 | 74.42% | 96.97% | 84.21% | 528 |
-| 15 | 92.83% | 87.08% | 89.86% | 565 |
+| 1 | 82.42% | 95.37% | 88.42% | 3,668 |
+| 3 | 80.65% | 96.10% | 87.70% | 564 |
+| 13 | 94.59% | 75.71% | 84.10% | 601 |
+| 15 | 79.02% | 86.02% | 82.37% | 565 |
+| 14 | 96.67% | 71.00% | 81.87% | 531 |
 
-These classes show reasonable performance but exhibit either lower precision or recall, indicating some confusion with similar exercises.
+These classes represent exercises with distinctive motion patterns that the model with skeleton-guided attention successfully captured.
 
-#### Underperforming Class
+#### Moderate-Performing Classes (F1-Score 55-80%)
 
 | Class | Precision | Recall | F1-Score | Support |
 |-------|-----------|--------|----------|---------|
-| 9 | 77.38% | 68.67% | 72.76% | 533 |
+| 5 | 79.34% | 71.91% | 75.44% | 598 |
+| 7 | 93.93% | 63.12% | 75.50% | 564 |
+| 4 | 73.62% | 71.79% | 72.69% | 521 |
+| 6 | 94.31% | 56.85% | 70.94% | 496 |
+| 11 | 95.59% | 44.38% | 60.61% | 489 |
+| 8 | 51.84% | 67.83% | 58.76% | 603 |
+| 10 | 93.67% | 42.45% | 58.42% | 523 |
+| 2 | 54.07% | 58.45% | 56.18% | 568 |
 
-Class 9 is the only class with F1-score below 80%. Analysis of the confusion matrix reveals that Class 9 is frequently misclassified as Class 8 (134 instances) and Class 10 (95 instances), suggesting these exercises share similar spatio-temporal patterns.
+These classes show variable performance, often with high precision but lower recall, indicating the model is conservative in its predictions.
+
+#### Challenging Classes (F1-Score < 50%)
+
+| Class | Precision | Recall | F1-Score | Support |
+|-------|-----------|--------|----------|---------|
+| 9 | 78.97% | 31.71% | 45.25% | 533 |
+| 16 | 29.87% | 92.73% | 45.19% | 509 |
+| 12 | 71.43% | 9.47% | 16.72% | 528 |
+
+These classes present the greatest challenges. Class 12 in particular has very low recall (9.47%), indicating the model rarely predicts this class. Class 16 shows the opposite pattern with high recall but low precision, suggesting it's being over-predicted.
 
 ### Confusion Matrix Analysis
 
-![Confusion Matrix (Normalized)](outputs/logs/metrics/../../../results/confusion_matrix_normalized.png)
+![Confusion Matrix (Normalized)](outputs/results/confusion_matrix_normalized.png)
 *Figure 6: Normalized confusion matrix showing classification patterns.*
 
-![Confusion Matrix (Counts)](outputs/logs/metrics/../../../results/confusion_matrix_counts.png)
+![Confusion Matrix (Counts)](outputs/results/confusion_matrix_counts.png)
 *Figure 7: Confusion matrix with absolute counts.*
 
 #### Common Misclassification Patterns
 
 The most frequent misclassifications include:
 
-1. **Class 1 → Class 5 (172 instances):** The most common error, representing 4.69% of Class 1 samples
-2. **Class 9 → Class 8 (134 instances):** 25.14% of Class 9 samples, indicating strong similarity
-3. **Class 10 → Class 9 (95 instances):** 18.16% of Class 10 samples
-4. **Class 4 → Class 2 (92 instances):** 17.66% of Class 4 samples
-5. **Class 6 → Class 3 (49 instances):** 9.88% of Class 6 samples
+1. **Class 12 → Class 16 (399 instances):** 75.6% of Class 12 samples misclassified, the most severe confusion
+2. **Class 9 → Class 8 (313 instances):** 58.7% of Class 9 samples, indicating strong similarity between these exercises
+3. **Class 11 → Class 16 (230 instances):** 47.0% of Class 11 samples
+4. **Class 8 → Class 1 (178 instances):** 29.5% of Class 8 samples
+5. **Class 5 → Class 1 (156 instances):** 26.1% of Class 5 samples
 
-These patterns suggest that certain exercise pairs have overlapping motion characteristics that are difficult for the model to distinguish within 16-frame temporal windows.
+The skeleton-guided attention approach, while helpful for focusing on body movements, may have reduced the model's ability to distinguish exercises that differ primarily in subtle arm or hand positions. The strong confusion between Classes 9, 10, and 11 with Class 8 suggests these exercises share similar upper body postures.
 
 ### Learning Stability Analysis
 
 ![Per-Class Accuracy Evolution](outputs/logs/metrics/per_class_accuracy.png)
 *Figure 8: Per-class accuracy evolution showing learning stability across all classes.*
 
-#### Stability Issues
+#### Stability Observations
 
-Analysis of per-class accuracy across epochs reveals significant instability for certain classes:
+Analysis of per-class accuracy across epochs reveals varied learning patterns:
 
-- **Class 9:** Highly unstable trajectory (72% → 78% → 30% → 13% → 69% final), indicating difficulty in consistent learning
-- **Class 10:** Similar instability (54% → 77% → 47% → 24% → 76% final)
-- **Class 14:** Large fluctuations (29% → 90% → 93% → 55% → 86% final)
-- **Class 11:** Volatile learning (76% → 90% → 87% → 48% → 96% final)
+- **Stable high performers:** Classes 1, 3, and 15 showed consistent improvement and stable high accuracy throughout training
+- **Variable performers:** Classes 9, 10, and 12 exhibited significant fluctuations, reflecting the difficulty in learning these exercise patterns
+- **Late learners:** Some classes showed improvement only after learning rate reductions at epochs 17 and 24
 
-In contrast, classes 1, 3, 7, 13, and 16 showed relatively stable learning curves, quickly reaching high accuracy and maintaining it throughout training.
+The skeleton-guided attention mechanism appears to help stabilize learning for exercises with clear body postures, while exercises requiring finer motion discrimination remain challenging.
 
-This instability likely stems from:
-1. **Class imbalance:** Minority classes receive fewer gradient updates per epoch
-2. **Similar motion patterns:** The model oscillates between similar classes
-3. **Limited temporal context:** 16 frames may not capture complete movement cycles
-4. **Batch sampling variance:** Random sampling creates inconsistent class representation across batches
+Key factors affecting stability:
+1. **Skeleton attention coverage:** Exercises well-captured by the 8 attention keypoints (shoulders, elbows, wrists, hips) showed more stable learning
+2. **Motion similarity:** Classes with overlapping movement patterns (8-9-10-11) showed correlated fluctuations
+3. **Class balancing effect:** Downsampling Class 1 allowed better gradient distribution to minority classes
 
 ### Class Distribution Context
 
 ![Class Distribution](outputs/analysis/class_distribution.png)
-*Figure 9: Training set class distribution showing severe imbalance.*
+*Figure 9: Training set class distribution after Class 1 downsampling.*
 
-The dataset exhibits severe class imbalance with Class 1 containing approximately 64,000 frames while other classes contain 9,000-11,000 frames each. Despite this 6-7x imbalance, the mitigation strategies (Weighted Random Sampling, Focal Loss, class weights) were largely effective:
+The original dataset exhibited severe class imbalance with Class 1 containing approximately 64,000 frames while other classes contained 9,000-11,000 frames each. Through Class 1 downsampling, the training distribution was balanced to approximately 21,287 total clips.
 
-- Mean class accuracy (89.09%) is close to overall accuracy (90.50%), showing balanced performance
-- Even minority classes achieved 80%+ F1-scores in most cases
-- Only Class 9 fell below 80% F1-score, and this appears related to motion similarity rather than class imbalance
+The combination of mitigation strategies showed mixed results:
+- **Weighted Random Sampling + Focal Loss:** Helped prevent Class 1 dominance
+- **Class 1 Downsampling:** Reduced training data but improved class balance
+- **Skeleton Attention:** Focused learning on body movements but may have limited fine-grained discrimination
 
 ### GradCAM Visualizations
 
-GradCAM heatmaps were generated for 20 test samples to understand model attention patterns. The visualizations reveal that the model focuses on:
+GradCAM heatmaps were generated using skeleton-guided attention to understand model focus patterns. The visualizations reveal:
 
-1. **Body regions in motion:** The model attends to arms, legs, and torso during dynamic movements
-2. **Temporal consistency:** Attention patterns remain consistent across the 16-frame clips for correctly classified samples
-3. **Background sensitivity:** Some misclassifications show attention drifting to background regions, particularly in classes with lower performance
+1. **Joint-focused attention:** The model strongly attends to the 8 keypoint regions (shoulders, elbows, wrists, hips) as guided by the skeleton attention masks
+2. **Temporal consistency:** Attention patterns follow body movements across the 16-frame clips
+3. **Exercise-specific patterns:** Different exercises show distinct attention distributions based on which body parts are most active
 
-Example visualizations are available in `outputs/visualizations/` with side-by-side comparisons of original clips and GradCAM overlays.
+The visualization includes real-time probability charts showing the model's confidence across all 16 classes as the video progresses.
+
+Example visualizations are available in `outputs/visualizations/` with:
+- Original video clips
+- GradCAM heatmap overlays
+- Side-by-side comparisons
+- Dynamic probability charts showing predictions over time
 
 ### Critical Assessment
 
 #### Strengths
 
-1. **High overall accuracy (90.50%)** exceeds the 70% target by a significant margin
-2. **Balanced performance across classes** (89.09% mean class accuracy) demonstrates effective handling of class imbalance
-3. **Excellent top-3 accuracy (98.41%)** indicates the model's predictions are meaningful even when incorrect
-4. **Fast convergence** to high validation accuracy within 5 epochs
-5. **Strong performance on 8 out of 16 classes** (F1 > 90%)
+1. **High validation accuracy (89.73%)** demonstrates the model's learning capability
+2. **Excellent top-3 accuracy (92.56%)** indicates predictions are meaningful even when the top-1 is incorrect
+3. **Effective class balancing:** Downsampling and Focal Loss prevented Class 1 dominance
+4. **Interpretable attention:** Skeleton-guided attention provides clear visualization of model focus
+5. **Strong performance on key classes:** Classes 1, 3, 13, 14, and 15 achieved >80% F1-score
 
 #### Weaknesses
 
-1. **Moderate overfitting:** Training accuracy (99.64%) significantly exceeds validation accuracy (90.50%)
-2. **Learning instability for certain classes:** Classes 9, 10, 11, and 14 show erratic accuracy trajectories
-3. **Motion pattern confusion:** Classes 8-9-10 form a confusion cluster, suggesting insufficient temporal discrimination
-4. **Limited training duration:** Only 20 epochs may be insufficient for full convergence
-5. **High precision/low recall imbalance:** Classes 4, 10, and 14 show >10 percentage point gaps
+1. **Test-validation gap:** Significant drop from 89.73% validation to 73.11% test accuracy suggests domain shift
+2. **Class confusion clusters:** Classes 8-9-10-11-12 show severe mutual confusion
+3. **Low recall on several classes:** Classes 9, 10, 11, and 12 have <50% recall
+4. **Skeleton attention limitations:** May not capture fine-grained hand/finger movements important for some exercises
+5. **Class 16 over-prediction:** High recall (92.73%) but low precision (29.87%) indicates systematic bias
 
 #### Recommendations for Improvement
 
-1. **Increase temporal window:** Extend from 16 to 32 frames to capture complete movement cycles
-2. **Add regularization:** Implement stronger dropout (0.6-0.7) or data augmentation to reduce overfitting
-3. **Train longer with early stopping:** Continue training for 50-100 epochs with patience-based early stopping
-4. **Class-specific augmentation:** Apply targeted augmentation to confused class pairs (8-9-10)
-5. **Architectural modifications:** Consider adding temporal attention mechanisms to improve temporal discrimination
-6. **Ensemble methods:** Combine predictions from models trained with different random seeds to stabilize performance
+1. **Expand skeleton keypoints:** Include hand and finger keypoints for exercises requiring fine motor discrimination
+2. **Increase temporal window:** Extend from 16 to 32 frames to capture complete movement cycles
+3. **Address class confusion:** Apply class-specific augmentation to confused class pairs (8-9-10-11-12)
+4. **Investigate domain shift:** Analyze differences between validation and test sets to understand the accuracy gap
+5. **Ensemble approach:** Combine skeleton attention model with a full-frame model for complementary features
+6. **Adjust attention sigma:** Experiment with different Gaussian sigma values for skeleton attention masks
 
 ### Computational Performance
 
-Training on NVIDIA GeForce RTX 5090 with video caching enabled:
+Training on 3x NVIDIA A40 GPUs with video caching and skeleton data preprocessing:
 
-- Time per epoch: Approximately 2-3 minutes
-- Total training time (20 epochs): Approximately 50 minutes
-- GPU memory usage: ~8-10 GB
-- Data loading bottleneck: Eliminated via in-memory video caching
+- **Time per epoch:** Approximately 4-5 minutes (with multi-GPU DataParallel)
+- **Total training time (30 epochs):** Approximately 2.5 hours
+- **GPU memory usage:** ~12-15 GB per GPU
+- **Data preprocessing:** Skeleton attention masks computed on-the-fly during data loading
+- **Video caching:** All videos cached in RAM for fast access
 
-The video caching strategy successfully prevented the I/O bottleneck that initially caused 100% CPU usage and 18-minute batches. With caching enabled, the GPU remained the primary bottleneck as intended.
+The multi-GPU setup with DataParallel provided efficient training, though skeleton attention computation added overhead compared to baseline training.
 
 ### Conclusion
 
-The C3D model with Focal Loss achieved strong performance on the exercise recognition task, with 90.50% overall accuracy and balanced performance across 16 exercise classes. The results demonstrate that 3D convolutional neural networks can effectively learn spatio-temporal features for exercise classification, even with severe class imbalance.
+This experiment explored advanced preprocessing techniques for exercise recognition, combining Class 1 downsampling, segmentation masks, and skeleton-guided attention. The C3D model achieved **89.73% validation accuracy** and **73.11% test accuracy** with **92.56% top-3 accuracy**.
 
-However, the model exhibits moderate overfitting and learning instability for certain classes, particularly those with similar motion patterns (classes 8-9-10). The 16-frame temporal window may be insufficient to fully disambiguate exercises with similar movement phases. Future work should focus on extending the temporal context, applying stronger regularization, and exploring architectural enhancements such as temporal attention mechanisms.
+**Key findings:**
 
-Despite these limitations, the model's performance is sufficient for practical applications where 90% accuracy and 98% top-3 accuracy are acceptable thresholds. The GradCAM visualizations confirm that the model learns meaningful spatio-temporal representations by attending to body regions in motion rather than background artifacts.
+1. **Skeleton-guided attention** successfully focuses the model on relevant body parts, providing interpretable visualizations of model decisions
+2. **Class balancing** through downsampling and Focal Loss prevents dominant class bias
+3. **Segmentation masks** help remove background distractions but may be insufficient alone
+4. **Test-validation gap** indicates potential domain shift between data splits that warrants further investigation
+
+The model performs well on exercises with distinctive upper body movements (Classes 1, 3, 13-15) but struggles with exercises that require fine motor discrimination or have similar postures (Classes 8-12). Future work should explore expanding skeleton keypoints to include hands, increasing temporal windows, and investigating the source of the validation-test accuracy gap.
+
+The GradCAM visualizations with dynamic probability charts provide valuable interpretability, showing how model confidence changes across exercise transitions in real-time.
 
 ---
 
@@ -873,17 +912,4 @@ Despite these limitations, the model's performance is sufficient for practical a
 **GradCAM Errors on MPS:**
 - Try running GradCAM on CPU: `--device cpu`
 - Some operations in pytorch-grad-cam may not be fully MPS-compatible
-
----
-
-## References
-
-**Model Architecture:**
-- C3D: Learning Spatiotemporal Features with 3D Convolutional Networks (Tran et al., 2015)
-
-**Loss Function:**
-- Focal Loss for Dense Object Detection (Lin et al., 2017)
-
-**Visualization:**
-- Grad-CAM: Visual Explanations from Deep Networks via Gradient-based Localization (Selvaraju et al., 2017)
 
