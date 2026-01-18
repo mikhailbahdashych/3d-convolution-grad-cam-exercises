@@ -19,7 +19,7 @@ from src.utils.checkpointing import load_checkpoint
 from src.utils.logging import setup_logger
 from src.data.dataset import ExerciseVideoDataset
 from src.data.transforms import get_val_transforms
-from src.data.utils import load_video, load_labels
+from src.data.utils import load_video, load_labels, load_skeleton_data, create_skeleton_attention_mask_for_clip
 from src.models.cnn3d import build_c3d
 from src.visualization.gradcam import VideoGradCAM, get_target_layers
 
@@ -41,6 +41,9 @@ def process_long_sample(
     mask_alpha: float = 1.0,
     mask_dir: Path = None,
     subject_id: str = None,
+    use_skeleton_attention: bool = False,
+    skeleton_sigma: float = 10.0,
+    skeleton_dir: Path = None,
     logger=None,
 ):
     """
@@ -63,6 +66,9 @@ def process_long_sample(
         mask_alpha: Mask strength (1.0=full mask, 0.7=30% background visible)
         mask_dir: Directory containing masks
         subject_id: Subject ID for mask lookup
+        use_skeleton_attention: Whether to apply skeleton-guided attention
+        skeleton_sigma: Gaussian sigma for skeleton attention
+        skeleton_dir: Directory containing skeleton CSV files
         logger: Logger instance
     """
     clip_length = config.get("preprocessing.clip_length")
@@ -75,6 +81,18 @@ def process_long_sample(
         logger.info(f"Loading video: {video_path}")
     frames = load_video(video_path, target_size=(spatial_size, spatial_size))
     labels = load_labels(label_path)
+
+    # Load skeleton data if needed
+    skeleton_data = None
+    if use_skeleton_attention and skeleton_dir is not None and subject_id is not None:
+        skeleton_path = skeleton_dir / f"{subject_id}.csv"
+        if skeleton_path.exists():
+            skeleton_data = load_skeleton_data(str(skeleton_path))
+            if logger:
+                logger.info(f"Loaded skeleton data: {len(skeleton_data)} frames")
+        else:
+            if logger:
+                logger.warning(f"No skeleton data found at {skeleton_path}")
 
     # Ensure we don't go past video end
     end_frame = min(start_frame + num_frames, len(frames) - clip_length)
@@ -121,6 +139,17 @@ def process_long_sample(
                         # Apply soft mask: person 100%, background (1-mask_alpha)%
                         soft_mask = mask_alpha * binary_mask[:, :, np.newaxis] + (1 - mask_alpha)
                         clip[i] = clip[i] * soft_mask
+
+        # Apply skeleton attention if enabled
+        if use_skeleton_attention and skeleton_data is not None:
+            attention_mask = create_skeleton_attention_mask_for_clip(
+                skeleton_data=skeleton_data,
+                start_idx=clip_start,
+                clip_length=clip_length,
+                spatial_size=spatial_size,
+                sigma=skeleton_sigma,
+            )
+            clip = clip * attention_mask[:, :, :, np.newaxis]
 
         # Store original first frame of this window
         all_original_frames.append(clip[0].copy())
@@ -234,6 +263,8 @@ def main():
     parser.add_argument("--misclassified-only", action="store_true", help="Only visualize misclassified samples")
     parser.add_argument("--use-masks", action="store_true", help="Apply segmentation masks to remove background")
     parser.add_argument("--mask-alpha", type=float, default=1.0, help="Mask strength: 1.0=full mask, 0.7=30%% background visible")
+    parser.add_argument("--use-skeleton-attention", action="store_true", help="Apply skeleton-guided attention")
+    parser.add_argument("--skeleton-sigma", type=float, default=10.0, help="Gaussian sigma for skeleton attention")
     parser.add_argument("--scale-factor", type=int, default=3, help="Scale factor for overlay_with_probs video (default: 3, output will be 336x336 + chart)")
     parser.add_argument("--long-sample", action="store_true", help="Generate longer video samples with dynamic probability updates")
     parser.add_argument("--sample-duration", type=int, default=300, help="Duration of long samples in frames (default: 300 = 10 seconds at 30fps)")
@@ -276,6 +307,8 @@ def main():
         cache_videos=False,
         use_masks=args.use_masks,
         mask_alpha=args.mask_alpha,
+        use_skeleton_attention=args.use_skeleton_attention,
+        skeleton_sigma=args.skeleton_sigma,
     )
 
     logger.info(f"Dataset size: {len(dataset)} clips")
@@ -371,6 +404,9 @@ def main():
                 mask_alpha=args.mask_alpha,
                 mask_dir=mask_dir,
                 subject_id=subject_id,
+                use_skeleton_attention=args.use_skeleton_attention,
+                skeleton_sigma=args.skeleton_sigma,
+                skeleton_dir=data_root / "dataset" / "skeleton" / "yolo_pose_csv",
                 logger=logger,
             )
 
