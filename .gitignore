@@ -13,4 +13,6 @@ CLAUDE.md
 .ipynb_checkpoints/
 *.mp4
 *.avi
-outputs/
+outputs/outputs_backup
+outputs/visualizations/*
+outputs/checkpoints/*
