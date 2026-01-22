@@ -1,8 +1,6 @@
 .venv
 __pycache__
 dataset/*
-.claude/
-CLAUDE.md
 *.pyc
 *.pyo
 *.pyd
